@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>قارئ كود المحل</title>
+<link rel="stylesheet" href="style.css"><link rel="manifest" href="manifest.json"><link rel="icon" href="icon.png">
+</head>
+<body><main>
+<h1>قارئ كود مواد المحل</h1>
+<label for="pass">كلمة سر الصور</label>
+<input id="pass" type="password" autocomplete="off">
+<button id="scan">📷 امسح الرمز</button>
+<button id="stop" class="alt" hidden>إيقاف الكاميرا</button>
+<label for="file">أو اختار صورة للرمز</label>
+<input id="file" type="file" accept="image/*">
+<video id="video" playsinline muted hidden></video>
+<div id="msg"></div>
+<div id="view"><img id="photo" alt="القائمة (اضغط للتكبير)" hidden></div>
+<button id="close" class="alt" hidden>إغلاق الصورة</button>
+</main>
+<script src="config.js"></script><script src="crypto.js"></script><script src="jsQR.js"></script>
+<script>
+const $ = i => document.getElementById(i);
+const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+let stream = null, url = null, run = 0, hiddenAt = 0;
+const say = t => $('msg').textContent = t;
+
+function stopCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('video').hidden = true; $('stop').hidden = true; $('scan').hidden = false;
+}
+function clearPhoto() {
+  run++;
+  if (url) URL.revokeObjectURL(url);
+  url = null; $('photo').removeAttribute('src'); $('photo').classList.remove('zoom');
+  $('photo').hidden = true; $('close').hidden = true;
+}
+function readQR(src, w, h) {
+  const k = Math.min(1, 1200 / Math.max(w, h));
+  canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+  ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+  const d = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const r = jsQR(d.data, d.width, d.height);
+  return r ? r.data : null;
+}
+async function open_(text) {
+  clearPhoto(); const mine = run;
+  const id = text.startsWith(PREFIX) ? text.slice(PREFIX.length) : '';
+  if (!/^[0-9a-f]{32}$/.test(id)) return say('هذا الرمز مو من رموز المحل');
+  const password = $('pass').value;
+  if (!password) return say('اكتب كلمة السر أول');
+  say('دا أجيب الصورة...');
+  let rec;
+  try {
+    const res = await fetch(dbUrl(id), { cache: 'no-store' });
+    if (!res.ok) throw 0;
+    rec = await res.json();
+  } catch { return say('ما گدرت أتصل، تأكد من الإنترنت'); }
+  if (!rec) return say('هاي الصورة محذوفة أو غير موجودة');
+  try {
+    if (!/^image\/(png|jpeg|webp)$/.test(rec.type)) throw 0;
+    const blob = await decryptImage(rec, id, password);
+    if (mine !== run) return;
+    url = URL.createObjectURL(blob);
+    $('photo').src = url; $('photo').hidden = false; $('close').hidden = false; say('');
+  } catch { say('كلمة السر غلط أو الملف تالف'); }
+}
+$('scan').onclick = async () => {
+  if (!$('pass').value) return say('اكتب كلمة السر أول');
+  clearPhoto();
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } }); }
+  catch { return say('ما گدرت أفتح الكاميرا، انطي الإذن للمتصفح'); }
+  const v = $('video'); v.srcObject = stream; v.hidden = false; $('stop').hidden = false; $('scan').hidden = true;
+  await v.play(); say('وجّه الكاميرا على الرمز');
+  const tick = () => {
+    if (!stream) return;
+    const t = v.videoWidth ? readQR(v, v.videoWidth, v.videoHeight) : null;
+    if (t) { stopCamera(); open_(t); } else setTimeout(tick, 150);
+  };
+  tick();
+};
+$('stop').onclick = () => { stopCamera(); say(''); };
+$('close').onclick = clearPhoto;
+$('photo').onclick = () => $('photo').classList.toggle('zoom');
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  stopCamera();
+  try {
+    const bmp = await createImageBitmap(f);
+    const t = readQR(bmp, bmp.width, bmp.height);
+    t ? open_(t) : say('ما لگيت رمز بالصورة');
+  } catch { say('ما گدرت أقرا الملف'); }
+  e.target.value = '';
+};
+// من يطلع من القارئ تنمسح الصورة، وبعد دقيقتين تنمسح كلمة السر
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); stopCamera(); clearPhoto(); say(''); }
+  else if (Date.now() - hiddenAt > 120000) $('pass').value = '';
+});
+</script>
+</body></html>

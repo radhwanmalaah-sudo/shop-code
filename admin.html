@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مولّد كود المحل</title>
+<link rel="stylesheet" href="style.css"><link rel="icon" href="icon.png">
+</head>
+<body><main>
+<h1>مولّد كود مواد المحل</h1>
+<form id="form">
+<label for="email">إيميل المدير</label><input id="email" type="email" required>
+<label for="login">كلمة سر حساب المدير</label><input id="login" type="password" required>
+<label for="img">صورة القائمة (JPG / PNG، لحد 5 ميغا)</label><input id="img" type="file" accept="image/png,image/jpeg,image/webp" required>
+<label for="name">اسم ينطبع تحت الرمز (يظهر للكل)</label><input id="name" maxlength="30" placeholder="مثلاً: 003261">
+<label for="pass">كلمة سر الصور (10 حروف أو أكثر)</label><input id="pass" type="password" minlength="10" autocomplete="new-password" required>
+<label for="pass2">أعد كتابتها</label><input id="pass2" type="password" required autocomplete="new-password">
+<button id="go">🔒 شفّر وولّد الرمز</button>
+</form>
+<div id="msg"></div>
+<canvas id="qr" class="qr" hidden></canvas>
+<button id="save" hidden>⬇️ حفظ الرمز</button>
+</main>
+<script src="config.js"></script><script src="crypto.js"></script><script src="qrcode.js"></script>
+<script>
+const $ = i => document.getElementById(i);
+const say = t => $('msg').textContent = t;
+function draw(text, name) {
+  const q = qrcode(0, 'Q'); q.addData(text); q.make();
+  const n = q.getModuleCount(), cell = 12, pad = 4 * cell, size = n * cell + 2 * pad;
+  const c = $('qr'); c.width = size; c.height = size + (name ? 50 : 0);
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(pad + k * cell, pad + r * cell, cell, cell);
+  x.font = 'bold 32px Tahoma'; x.textAlign = 'center'; if (name) x.fillText(name, size / 2, size + 20, size - 20);
+  c.hidden = false; $('save').hidden = false;
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  $('qr').hidden = true; $('save').hidden = true;
+  const f = $('img').files[0], pass = $('pass').value;
+  if (pass !== $('pass2').value) return say('كلمتين السر مو متطابقة');
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return say('بس JPG أو PNG أو WEBP');
+  if (f.size > 5 * 1024 * 1024) return say('الصورة أكبر من 5 ميغا');
+  $('go').disabled = true;
+  try {
+    say('تسجيل الدخول...');
+    const a = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(CONFIG.apiKey), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: $('email').value, password: $('login').value, returnSecureToken: true })
+    });
+    if (!a.ok) throw new Error('فشل الدخول، راجع الإيميل وكلمة سر المدير و config.js');
+    const { idToken } = await a.json();
+    say('دا أشفّر وأرفع...');
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    const rec = await encryptImage(await f.arrayBuffer(), f.type, id, pass);
+    const r = await fetch(dbUrl(id) + '?auth=' + encodeURIComponent(idToken), { method: 'PUT', body: JSON.stringify(rec) });
+    if (!r.ok) throw new Error('فشل الرفع، راجع قواعد قاعدة البيانات');
+    draw(PREFIX + id, $('name').value.trim());
+    say('تم ✅ احفظ الرمز واطبعه');
+  } catch (err) {
+    say(err instanceof TypeError ? 'ما گدرت أتصل، تأكد من الإنترنت و config.js' : err.message);
+  }
+  $('go').disabled = false;
+};
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.download = 'qr-' + ($('name').value.trim().replace(/[\\/:*?"<>|]/g, '_') || 'code') + '.png';
+  a.href = $('qr').toDataURL('image/png'); a.click();
+};
+</script>
+</body></html>
